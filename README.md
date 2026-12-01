@@ -18,7 +18,7 @@
 
 OpenVisum 是一个 Android 视频播放器：播放内核使用 libVLC 3.7，界面与业务逻辑使用 Kotlin + Jetpack Compose 实现。媒体来源支持 MediaStore 媒体库、SAF 文件夹、SMB、WebDAV 与 HTTP / HLS 直链；支持字幕自动匹配、DLNA 投屏与 9 套主题色。
 
-同时提供 macOS 原生预览版（SwiftUI + libVLC，v0.1），工程与构建说明见 [`macos/`](macos/)。
+同时提供 macOS 原生预览版（SwiftUI + libVLC，v0.2），工程与构建说明见 [`macos/`](macos/)。
 
 - Android 要求：Android 14（API 34）及以上，arm64-v8a / armeabi-v7a / x86_64
 - macOS 要求：macOS 14 及以上，Apple Silicon / Intel 通用包（预览版，未签名）
@@ -42,7 +42,7 @@ OpenVisum 是一个 Android 视频播放器：播放内核使用 libVLC 3.7，�
 | `armeabi-v7a` | 老旧 32 位设备 | 部分老机可用 |
 | `x86_64` | Android 模拟器、x86 平板 | 开发调试用 |
 
-macOS 预览版：[下载通用包](https://github.com/Verlintas/OpenVisum/releases/tag/macos-v0.1.0)（macOS 14+，Apple Silicon / Intel，未签名；首次打开请右键 → 打开）。
+macOS 预览版：[下载通用包](https://github.com/Verlintas/OpenVisum/releases/tag/macos-v0.2.0)（macOS 14+，Apple Silicon / Intel，未签名；首次打开请右键 → 打开）。
 
 - Android 下载：[GitHub Releases](https://github.com/Verlintas/OpenVisum/releases/latest) 或[官网镜像](https://verlintas.dev/OpenVisum/#download)
 - 安装时系统会提示「未知来源」权限，属于侧载 APK 的正常流程

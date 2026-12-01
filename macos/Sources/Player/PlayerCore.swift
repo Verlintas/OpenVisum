@@ -30,6 +30,13 @@ final class PlayerCore: ObservableObject {
         let name: String
     }
 
+    struct Chapter: Identifiable, Hashable {
+        let id: Int
+        let title: String
+        let timeMs: Int64
+        let durationMs: Int64
+    }
+
     @Published private(set) var isPlaying = false
     @Published private(set) var isBuffering = false
     @Published private(set) var isEnded = false
@@ -42,8 +49,11 @@ final class PlayerCore: ObservableObject {
     @Published private(set) var subtitleTracks: [Track] = []
     @Published private(set) var currentAudioTrack: Int32 = -1
     @Published private(set) var currentSubtitleTrack: Int32 = -1
+    @Published private(set) var subtitleDelayMs: Int64 = 0
     @Published private(set) var videoSize: CGSize = .zero
     @Published private(set) var equalizerPreset: Int?
+    @Published private(set) var chapters: [Chapter] = []
+    @Published private(set) var currentChapter: Int = -1
     @Published private(set) var errorMessage: String?
 
     private var instance: OpaquePointer?
@@ -51,6 +61,9 @@ final class PlayerCore: ObservableObject {
     private var currentURL: URL?
     private var timer: Timer?
     private var tickCount = 0
+    private var lastAudibleVolume: Int32 = 80
+    private var chaptersLoadedForURL: URL?
+    private var chapterAttempts = 0
     private weak var videoView: NSView?
 
     /// Called every few seconds with (url, positionMs, durationMs).
@@ -64,6 +77,15 @@ final class PlayerCore: ObservableObject {
         if instance == nil {
             errorMessage = "Failed to create the libVLC instance"
         }
+
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "playerVolume") != nil {
+            volume = min(100, max(0, Int32(defaults.integer(forKey: "playerVolume"))))
+        }
+        if defaults.object(forKey: "playerRate") != nil {
+            rate = min(4, max(0.25, Float(defaults.double(forKey: "playerRate"))))
+        }
+        lastAudibleVolume = volume > 0 ? volume : 80
         startTimer()
     }
 
@@ -106,6 +128,11 @@ final class PlayerCore: ObservableObject {
         timeMs = 0
         durationMs = 0
         videoSize = .zero
+        subtitleDelayMs = 0
+        chapters = []
+        currentChapter = -1
+        chaptersLoadedForURL = nil
+        chapterAttempts = 0
 
         let media: OpaquePointer?
         if url.isFileURL {
@@ -129,7 +156,7 @@ final class PlayerCore: ObservableObject {
 
         player = newPlayer
         currentURL = url
-        title = explicitTitle ?? url.deletingPathExtension().lastPathComponent
+        title = explicitTitle ?? Self.displayTitle(for: url)
         libvlc_audio_set_volume(newPlayer, volume)
         if rate != 1 {
             libvlc_media_player_set_rate(newPlayer, rate)
@@ -137,6 +164,7 @@ final class PlayerCore: ObservableObject {
         if let videoView {
             libvlc_media_player_set_nsobject(newPlayer, Unmanaged.passUnretained(videoView).toOpaque())
         }
+        addSiblingSubtitles(for: url, to: newPlayer)
         if autoplay {
             play()
         }
@@ -144,6 +172,17 @@ final class PlayerCore: ObservableObject {
             setEqualizerPreset(preset)
         }
         refreshTracks()
+    }
+
+    nonisolated static func displayTitle(for url: URL) -> String {
+        if url.isFileURL {
+            return url.deletingPathExtension().lastPathComponent
+        }
+        let name = url.deletingPathExtension().lastPathComponent
+        if !name.isEmpty, name != "/" {
+            return name
+        }
+        return url.host ?? url.absoluteString
     }
 
     var currentMediaURL: URL? { currentURL }
@@ -154,6 +193,8 @@ final class PlayerCore: ObservableObject {
         title = ""
         audioTracks = []
         subtitleTracks = []
+        chapters = []
+        currentChapter = -1
         isEnded = false
         timeMs = 0
         durationMs = 0
@@ -168,10 +209,71 @@ final class PlayerCore: ObservableObject {
         isBuffering = false
     }
 
+    // MARK: - Sibling subtitles
+
+    private static let subtitleExtensions: Set<String> = ["srt", "ass", "ssa", "vtt", "sub"]
+
+    private func addSiblingSubtitles(for url: URL, to player: OpaquePointer) {
+        guard url.isFileURL else { return }
+        let directory = url.deletingLastPathComponent()
+        let base = url.deletingPathExtension().lastPathComponent.lowercased()
+        guard !base.isEmpty,
+              let entries = try? FileManager.default.contentsOfDirectory(
+                  at: directory,
+                  includingPropertiesForKeys: nil,
+                  options: [.skipsHiddenFiles]
+              ) else { return }
+
+        let matches = entries
+            .filter { file in
+                guard Self.subtitleExtensions.contains(file.pathExtension.lowercased()) else {
+                    return false
+                }
+                let stem = file.deletingPathExtension().lastPathComponent.lowercased()
+                return stem == base
+                    || stem.hasPrefix(base + ".")
+                    || stem.hasPrefix(base + " ")
+                    || stem.hasPrefix(base + "_")
+                    || stem.hasPrefix(base + "-")
+            }
+            .sorted { lhs, rhs in
+                let left = Self.subtitlePriority(lhs, base: base)
+                let right = Self.subtitlePriority(rhs, base: base)
+                if left != right { return left < right }
+                return lhs.lastPathComponent.localizedStandardCompare(rhs.lastPathComponent)
+                    == .orderedAscending
+            }
+
+        for (index, subtitle) in matches.prefix(4).enumerated() {
+            subtitle.path.withCString { path in
+                _ = libvlc_media_player_add_slave(
+                    player,
+                    libvlc_media_slave_type_subtitle,
+                    path,
+                    index == 0
+                )
+            }
+        }
+        if !matches.isEmpty {
+            ovLog("player: matched \(min(matches.count, 4)) sibling subtitle file(s)")
+        }
+    }
+
+    nonisolated private static func subtitlePriority(_ file: URL, base: String) -> Int {
+        let stem = file.deletingPathExtension().lastPathComponent.lowercased()
+        if stem == base { return 0 }
+        let languageMarkers = [".zh", ".chs", ".cht", ".chi", ".cn", ".sc", ".tc", ".en", ".eng"]
+        if languageMarkers.contains(where: { stem.hasSuffix($0) || stem.contains($0 + ".") }) {
+            return 1
+        }
+        return 2
+    }
+
     // MARK: - Transport
 
     func play() {
         guard let player else { return }
+        errorMessage = nil
         libvlc_media_player_play(player)
     }
 
@@ -202,16 +304,30 @@ final class PlayerCore: ObservableObject {
 
     func setVolume(_ value: Int32) {
         volume = max(0, min(100, value))
+        if volume > 0 {
+            lastAudibleVolume = volume
+        }
         if let player {
             libvlc_audio_set_volume(player, volume)
+        }
+        UserDefaults.standard.set(Int(volume), forKey: "playerVolume")
+    }
+
+    func toggleMute() {
+        if volume > 0 {
+            lastAudibleVolume = volume
+            setVolume(0)
+        } else {
+            setVolume(lastAudibleVolume > 0 ? lastAudibleVolume : 80)
         }
     }
 
     func setRate(_ value: Float) {
-        rate = value
+        rate = max(0.25, min(4, value))
         if let player {
-            libvlc_media_player_set_rate(player, value)
+            libvlc_media_player_set_rate(player, rate)
         }
+        UserDefaults.standard.set(Double(rate), forKey: "playerRate")
     }
 
     // MARK: - Equalizer
@@ -260,7 +376,7 @@ final class PlayerCore: ObservableObject {
 
     func addSubtitleFile(_ url: URL) {
         guard let player else { return }
-        url.path.withCString { path in
+        _ = url.path.withCString { path in
             libvlc_media_player_add_slave(
                 player,
                 libvlc_media_slave_type_subtitle,
@@ -269,6 +385,80 @@ final class PlayerCore: ObservableObject {
             )
         }
         refreshTracks()
+    }
+
+    // MARK: - Subtitle timing
+
+    func setSubtitleDelay(_ milliseconds: Int64) {
+        guard let player else { return }
+        let clamped = max(-10_000, min(10_000, milliseconds))
+        libvlc_video_set_spu_delay(player, clamped * 1_000)
+        subtitleDelayMs = clamped
+    }
+
+    func adjustSubtitleDelay(by delta: Int64) {
+        setSubtitleDelay(subtitleDelayMs + delta)
+    }
+
+    func resetSubtitleDelay() {
+        setSubtitleDelay(0)
+    }
+
+    // MARK: - Chapters
+
+    nonisolated static func chapterTitle(_ rawName: String?, index: Int) -> String {
+        guard let rawName, !rawName.isEmpty else { return "章节 \(index + 1)" }
+        return rawName
+    }
+
+    func playChapter(_ index: Int) {
+        guard let player, chapters.indices.contains(index) else { return }
+        libvlc_media_player_set_chapter(player, Int32(index))
+        currentChapter = index
+    }
+
+    func refreshChapters() {
+        guard let url = currentURL, chaptersLoadedForURL != url else { return }
+        chapterAttempts = 0
+        loadChaptersIfNeeded()
+    }
+
+    private func loadChaptersIfNeeded() {
+        guard let player,
+              let url = currentURL,
+              chaptersLoadedForURL != url,
+              chapterAttempts < 3 else { return }
+        chapterAttempts += 1
+
+        let count = libvlc_media_player_get_chapter_count(player)
+        guard count > 0 else {
+            if chapterAttempts >= 3 {
+                chaptersLoadedForURL = url
+            }
+            return
+        }
+
+        var descriptions: UnsafeMutablePointer<UnsafeMutablePointer<libvlc_chapter_description_t>?>?
+        let result = libvlc_media_player_get_full_chapter_descriptions(player, -1, &descriptions)
+        guard result > 0, let descriptions else { return }
+
+        var loaded: [Chapter] = []
+        for index in 0..<Int(result) {
+            guard let pointer = descriptions[index] else { continue }
+            let description = pointer.pointee
+            let rawName = description.psz_name.map { String(cString: $0) }
+            loaded.append(
+                Chapter(
+                    id: index,
+                    title: Self.chapterTitle(rawName, index: index),
+                    timeMs: description.i_time_offset,
+                    durationMs: description.i_duration
+                )
+            )
+        }
+        libvlc_chapter_descriptions_release(descriptions, UInt32(result))
+        chapters = loaded
+        chaptersLoadedForURL = url
     }
 
     private func readTracks(
@@ -314,6 +504,8 @@ final class PlayerCore: ObservableObject {
         isEnded = rawState == 6
         if rawState == 7 {
             errorMessage = "Playback failed"
+        } else if rawState == 3 || rawState == 4 {
+            errorMessage = nil
         }
         let length = libvlc_media_player_get_length(player)
         if length > 0 {
@@ -325,6 +517,17 @@ final class PlayerCore: ObservableObject {
         }
         if tickCount % 5 == 0 {
             refreshTracks()
+            let delay = libvlc_video_get_spu_delay(player)
+            if delay >= 0 {
+                subtitleDelayMs = delay / 1_000
+            }
+            if durationMs > 0 {
+                loadChaptersIfNeeded()
+            }
+            let chapter = libvlc_media_player_get_chapter(player)
+            if chapter >= 0 {
+                currentChapter = Int(chapter)
+            }
             var width: UInt32 = 0
             var height: UInt32 = 0
             if libvlc_video_get_size(player, 0, &width, &height) == 0,

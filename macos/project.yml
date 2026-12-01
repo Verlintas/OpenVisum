@@ -16,8 +16,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.verlintas.openvisum.mac
         PRODUCT_NAME: OpenVisum
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "2"
         SWIFT_VERSION: "5.0"
         SWIFT_INCLUDE_PATHS: "$(SRCROOT)/Vendor/include"
         OTHER_LDFLAGS: "$(inherited) -L$(SRCROOT)/Vendor/VLC.app/Contents/MacOS/lib -lvlc"
@@ -32,8 +32,8 @@ targets:
       properties:
         CFBundleDisplayName: OpenVisum
         CFBundleName: OpenVisum
-        CFBundleShortVersionString: "0.1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "0.2.0"
+        CFBundleVersion: "2"
         LSMinimumSystemVersion: "14.0"
         LSApplicationCategoryType: public.app-category.video
         NSHumanReadableCopyright: "© 2026 Verlintas · GPL-3.0-or-later"
@@ -43,15 +43,11 @@ targets:
         VLCPluginsPath: "$(SRCROOT)/Vendor/VLC.app/Contents/MacOS/plugins"
         CFBundleDocumentTypes:
           - CFBundleTypeName: Video
+            CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes:
               - public.movie
               - public.audio
-          - CFBundleTypeName: Subtitle
-            CFBundleTypeRole: Viewer
-            LSHandlerRank: Alternate
-            LSItemContentTypes:
-              - public.subtitle
 
 schemes:
   OpenVisum:

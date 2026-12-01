@@ -24,8 +24,12 @@ struct SettingsView: View {
 
     @Binding var accentRaw: String
     @AppStorage("rememberPosition") private var rememberPosition = true
+    @AppStorage("autoPlayNext") private var autoPlayNext = true
 
     private var accent: AccentTheme { AccentTheme(rawValue: accentRaw) ?? .brand }
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0"
+    }
 
     var body: some View {
         ScrollView {
@@ -89,17 +93,43 @@ struct SettingsView: View {
                 }
 
                 section(title: "播放") {
-                    Toggle(isOn: $rememberPosition) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("记住播放位置")
-                                .font(.system(size: 12, weight: .medium))
-                            Text("再次打开视频时从上次的位置继续")
-                                .font(.system(size: 11))
-                                .foregroundStyle(Palette.textSecondary)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle(isOn: $rememberPosition) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("记住播放位置")
+                                    .font(.system(size: 12, weight: .medium))
+                                Text("再次打开视频时从上次的位置继续")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Palette.textSecondary)
+                            }
                         }
+                        .toggleStyle(.switch)
+                        .tint(accent.color)
+
+                        Divider().overlay(Palette.border)
+
+                        Toggle(isOn: $autoPlayNext) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("自动播放下一集")
+                                    .font(.system(size: 12, weight: .medium))
+                                Text("当前视频结束后，自动播放同文件夹中的下一集")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Palette.textSecondary)
+                            }
+                        }
+                        .toggleStyle(.switch)
+                        .tint(accent.color)
                     }
-                    .toggleStyle(.switch)
-                    .tint(accent.color)
+                }
+
+                section(title: "快捷键") {
+                    VStack(spacing: 7) {
+                        shortcutRow("播放 / 暂停", "空格")
+                        shortcutRow("后退 / 前进 10 秒", "← / →")
+                        shortcutRow("全屏", "F")
+                        shortcutRow("静音", "M")
+                        shortcutRow("关闭面板 / 返回", "Esc")
+                    }
                 }
 
                 section(title: "媒体库") {
@@ -150,7 +180,7 @@ struct SettingsView: View {
                         HStack(spacing: 8) {
                             Text("OpenVisum for macOS")
                                 .font(.system(size: 12, weight: .semibold))
-                            Text("v0.1.0")
+                            Text("v\(appVersion)")
                                 .font(.system(size: 11).monospacedDigit())
                                 .foregroundStyle(Palette.textTertiary)
                         }
@@ -160,6 +190,8 @@ struct SettingsView: View {
                         HStack(spacing: 14) {
                             Link("GitHub", destination: URL(string: "https://github.com/Verlintas/OpenVisum")!)
                             Link("官网", destination: URL(string: "https://verlintas.dev/OpenVisum/")!)
+                            Link("更新日志", destination: URL(string: "https://github.com/Verlintas/OpenVisum/blob/main/CHANGELOG.md")!)
+                            Link("问题反馈", destination: URL(string: "https://github.com/Verlintas/OpenVisum/issues")!)
                         }
                         .font(.system(size: 11))
                     }
@@ -170,6 +202,24 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Palette.background)
+    }
+
+    private func shortcutRow(_ title: String, _ keys: String) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Palette.textSecondary)
+            Spacer()
+            Text(keys)
+                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(Palette.textSecondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.white.opacity(0.07))
+                )
+        }
     }
 
     private func section<Content: View>(

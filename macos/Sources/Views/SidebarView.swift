@@ -11,6 +11,10 @@ struct SidebarView: View {
     let accent: AccentTheme
     @ObservedObject var library: LibraryStore
 
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0"
+    }
+
     var body: some View {
         VStack(alignment: collapsed ? .center : .leading, spacing: 0) {
             header
@@ -36,7 +40,7 @@ struct SidebarView: View {
                 .padding(.bottom, 12)
 
             if !collapsed {
-                Text("v0.1.0 · libVLC 3.0.24")
+                Text("v\(appVersion) · libVLC 3.0.24")
                     .font(.system(size: 10))
                     .foregroundStyle(Palette.textTertiary)
                     .padding(.horizontal, 18)

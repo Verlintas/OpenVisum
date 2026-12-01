@@ -62,7 +62,7 @@ final class LibraryStore: ObservableObject {
     private let storageURL: URL
     private let thumbnailDirectory: URL
 
-    private static let videoExtensions: Set<String> = [
+    nonisolated private static let videoExtensions: Set<String> = [
         "mp4", "mkv", "webm", "avi", "mov", "m4v", "ts", "m2ts", "flv", "wmv",
         "mpg", "mpeg", "3gp", "rmvb", "rm", "vob", "ogv", "divx",
     ]
@@ -98,6 +98,13 @@ final class LibraryStore: ObservableObject {
         for url in panel.urls where !folders.contains(url) {
             folders.append(url)
         }
+        save()
+        refresh()
+    }
+
+    func addFolder(_ url: URL) {
+        guard !folders.contains(url) else { return }
+        folders.append(url)
         save()
         refresh()
     }
@@ -151,6 +158,11 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
+    func clearProgress(for url: URL) {
+        guard progress.removeValue(forKey: url.absoluteString) != nil else { return }
+        save()
+    }
+
     func progressFraction(for item: MediaItem) -> Double {
         guard let entry = progress[item.id], entry.durationMs > 0 else { return 0 }
         return min(1, max(0, Double(entry.positionMs) / Double(entry.durationMs)))
@@ -198,24 +210,26 @@ final class LibraryStore: ObservableObject {
         if let cached = thumbnails[item.id] { return cached }
         guard !thumbnailTasks.contains(item.id) else { return nil }
         if let cached = NSImage(contentsOf: thumbnailCacheURL(for: item.id)) {
-            thumbnails[item.id] = cached
+            Task { @MainActor [weak self] in
+                self?.thumbnails[item.id] = cached
+            }
             return cached
         }
         thumbnailTasks.insert(item.id)
         let url = item.url
         let id = item.id
         let cacheURL = thumbnailCacheURL(for: id)
-        Task.detached(priority: .utility) {
-            let image = Self.generateThumbnail(url: url)
+        _ = Task.detached(priority: .utility) {
+            let image = await Self.generateThumbnail(url: url)
             if let image {
-                await MainActor.run {
+                _ = await MainActor.run {
                     self.thumbnails[id] = image
                 }
                 if let data = Self.jpegData(image) {
                     try? data.write(to: cacheURL)
                 }
             }
-            await MainActor.run {
+            _ = await MainActor.run {
                 self.thumbnailTasks.remove(id)
             }
         }
@@ -227,12 +241,13 @@ final class LibraryStore: ObservableObject {
         return thumbnailDirectory.appendingPathComponent(String(digest.prefix(24)) + ".jpg")
     }
 
-    nonisolated private static func generateThumbnail(url: URL) -> NSImage? {
+    nonisolated private static func generateThumbnail(url: URL) async -> NSImage? {
         let asset = AVURLAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 720, height: 405)
-        let seconds = CMTimeGetSeconds(asset.duration)
+        let duration = try? await asset.load(.duration)
+        let seconds = duration.map { CMTimeGetSeconds($0) } ?? .nan
         let targetSeconds: Double
         if seconds.isFinite, seconds > 0 {
             targetSeconds = min(max(seconds * 0.25, 5), 180)
@@ -240,7 +255,7 @@ final class LibraryStore: ObservableObject {
             targetSeconds = 1
         }
         let time = CMTime(seconds: targetSeconds, preferredTimescale: 600)
-        guard let cgImage = try? generator.copyCGImage(at: time, actualTime: nil) else {
+        guard let cgImage = try? await generator.image(at: time).image else {
             return nil
         }
         return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))

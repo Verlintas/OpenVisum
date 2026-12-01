@@ -17,10 +17,12 @@
  * OpenVisum. If not, see <https://www.gnu.org/licenses/>.
  */
 
+import AppKit
 import SwiftUI
 
 enum AccentTheme: String, CaseIterable, Identifiable {
     case brand
+    case system
     case teal
     case green
     case amber
@@ -34,6 +36,7 @@ enum AccentTheme: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .brand: "品牌蓝"
+        case .system: "跟随系统"
         case .teal: "青碧"
         case .green: "松绿"
         case .amber: "琥珀"
@@ -47,6 +50,7 @@ enum AccentTheme: String, CaseIterable, Identifiable {
     var color: Color {
         switch self {
         case .brand: Color(red: 0.49, green: 0.55, blue: 1.0)
+        case .system: Color(nsColor: .controlAccentColor)
         case .teal: Color(red: 0.30, green: 0.82, blue: 0.88)
         case .green: Color(red: 0.40, green: 0.73, blue: 0.42)
         case .amber: Color(red: 1.0, green: 0.72, blue: 0.30)

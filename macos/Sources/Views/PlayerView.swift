@@ -63,10 +63,13 @@ struct PlayerView: View {
     @State private var isSubtitleImporterPresented = false
     @State private var playlist: [URL] = []
     @State private var playlistIndex = 0
-    @State private var aspectMode: AspectMode = .fit
+    @State private var autoNextTask: Task<Void, Never>?
+    @AppStorage("autoPlayNext") private var autoPlayNext = true
+    @AppStorage("aspectMode") private var aspectModeRaw = AspectMode.fit.rawValue
     @FocusState private var isFocused: Bool
 
     private var accent: AccentTheme { AccentTheme(rawValue: accentRaw) ?? .brand }
+    private var aspectMode: AspectMode { AspectMode(rawValue: aspectModeRaw) ?? .fit }
     private var displayedTime: Int64 {
         isScrubbing ? Int64(scrubValue) : player.timeMs
     }
@@ -85,6 +88,7 @@ struct PlayerView: View {
                     .frame(width: size.width, height: size.height)
                     .frame(width: proxy.size.width, height: proxy.size.height)
                     .clipped()
+                    .onTapGesture(count: 2) { toggleFullScreen() }
                     .onTapGesture { toggleControls() }
             }
 
@@ -92,6 +96,11 @@ struct PlayerView: View {
                 ProgressView()
                     .controlSize(.large)
                     .tint(.white)
+            }
+
+            if let error = player.errorMessage {
+                errorOverlay(error)
+                    .zIndex(4)
             }
 
             if player.isEnded {
@@ -132,6 +141,14 @@ struct PlayerView: View {
                 withAnimation(.easeOut(duration: 0.18)) { controlsVisible = true }
             }
         }
+        .onChange(of: player.isEnded) { _, ended in
+            scheduleAutoNext(ended: ended)
+        }
+        .onChange(of: activeSheet) { _, sheet in
+            if sheet == nil {
+                revealControls()
+            }
+        }
         .onKeyPress(.space) {
             player.togglePlayPause()
             revealControls()
@@ -148,16 +165,29 @@ struct PlayerView: View {
             return .handled
         }
         .onKeyPress(.escape) {
-            if activeSheet != nil {
+            if NSApp.keyWindow?.styleMask.contains(.fullScreen) == true {
+                NSApp.keyWindow?.toggleFullScreen(nil)
+                revealControls()
+            } else if activeSheet != nil {
                 withAnimation(.easeOut(duration: 0.16)) { activeSheet = nil }
             } else {
                 onClose()
             }
             return .handled
         }
+        .onKeyPress("f") {
+            toggleFullScreen()
+            return .handled
+        }
+        .onKeyPress("m") {
+            player.toggleMute()
+            revealControls()
+            return .handled
+        }
         .onDisappear {
             hideTask?.cancel()
             previewTask?.cancel()
+            autoNextTask?.cancel()
         }
         .fileImporter(
             isPresented: $isSubtitleImporterPresented,
@@ -293,8 +323,37 @@ struct PlayerView: View {
 
             Spacer()
 
+            HStack(spacing: 7) {
+                Button {
+                    player.toggleMute()
+                    revealControls()
+                } label: {
+                    Image(systemName: volumeIcon)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help("静音 (M)")
+
+                Slider(
+                    value: Binding(
+                        get: { Double(player.volume) },
+                        set: { player.setVolume(Int32($0.rounded())) }
+                    ),
+                    in: 0...100
+                )
+                .frame(width: 84)
+                .controlSize(.small)
+                .tint(.white)
+                .help("音量")
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(Color.white.opacity(0.1)))
+
             Button {
-                NSApp.keyWindow?.toggleFullScreen(nil)
+                toggleFullScreen()
             } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 12, weight: .semibold))
@@ -303,10 +362,19 @@ struct PlayerView: View {
                     .background(Circle().fill(Color.white.opacity(0.1)))
             }
             .buttonStyle(.plain)
-            .help("全屏")
+            .help("全屏 (F)")
         }
         .padding(.horizontal, 18)
         .padding(.top, 46)
+    }
+
+    private var volumeIcon: String {
+        switch player.volume {
+        case 0: "speaker.slash.fill"
+        case ..<34: "speaker.wave.1.fill"
+        case ..<67: "speaker.wave.2.fill"
+        default: "speaker.wave.3.fill"
+        }
     }
 
     private var bottomBar: some View {
@@ -494,11 +562,15 @@ struct PlayerView: View {
     // MARK: - Sheets
 
     private func openSheet(_ sheet: PlayerSheetKind) {
+        hideTask?.cancel()
         withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
             activeSheet = sheet
         }
         if sheet == .subtitle || sheet == .audio {
             player.refreshTracks()
+        }
+        if sheet == .bookmarks {
+            player.refreshChapters()
         }
     }
 
@@ -586,8 +658,44 @@ struct PlayerView: View {
                 activeSheet = nil
                 isSubtitleImporterPresented = true
             }
+            Divider()
+                .overlay(Palette.border)
+                .padding(.vertical, 4)
+            HStack(spacing: 8) {
+                Text("字幕延迟")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white)
+                Spacer()
+                delayButton("−0.5s") {
+                    player.adjustSubtitleDelay(by: -500)
+                }
+                Text(String(format: "%+.1f s", Double(player.subtitleDelayMs) / 1000))
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Palette.textSecondary)
+                    .frame(width: 54)
+                delayButton("+0.5s") {
+                    player.adjustSubtitleDelay(by: 500)
+                }
+                delayButton("重置") {
+                    player.resetSubtitleDelay()
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
         }
         .padding(.horizontal, 6)
+    }
+
+    private func delayButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.86))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.white.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
     }
 
     private var aspectSheet: some View {
@@ -598,7 +706,7 @@ struct PlayerView: View {
                     subtitle: mode == .crop ? "等比放大铺满屏幕，裁掉多余边缘" : "完整画面，保留黑边",
                     selected: mode == aspectMode
                 ) {
-                    aspectMode = mode
+                    aspectModeRaw = mode.rawValue
                     closeSheet()
                 }
             }
@@ -629,6 +737,30 @@ struct PlayerView: View {
         let url = player.currentMediaURL
         let items = url.map { library.bookmarks(for: $0) } ?? []
         return VStack(spacing: 2) {
+            if !player.chapters.isEmpty {
+                Text("章节")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .textCase(.uppercase)
+                    .tracking(1.0)
+                    .foregroundStyle(Palette.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 2)
+                    .padding(.bottom, 4)
+                ForEach(player.chapters) { chapter in
+                    sheetRow(
+                        title: chapter.title,
+                        subtitle: formatDuration(chapter.timeMs),
+                        selected: player.currentChapter == chapter.id
+                    ) {
+                        player.playChapter(chapter.id)
+                        closeSheet()
+                    }
+                }
+                Divider()
+                    .overlay(Palette.border)
+                    .padding(.vertical, 5)
+            }
             sheetRow(title: "添加当前书签", subtitle: formatDuration(player.timeMs), icon: "plus") {
                 if let url {
                     library.addBookmark(url: url, positionMs: player.timeMs)
@@ -730,6 +862,49 @@ struct PlayerView: View {
 
     private func closeSheet() {
         withAnimation(.easeOut(duration: 0.16)) { activeSheet = nil }
+        revealControls()
+    }
+
+    // MARK: - Error
+
+    private func errorOverlay(_ message: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(Color(red: 0.98, green: 0.68, blue: 0.30))
+            Text("播放失败")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+            Text(message)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.white.opacity(0.6))
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+            HStack(spacing: 10) {
+                Button("重试") {
+                    if player.currentMediaURL != nil {
+                        player.play()
+                    } else {
+                        onClose()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(accent.color)
+                Button("返回", action: onClose)
+                    .buttonStyle(.bordered)
+            }
+            .controlSize(.regular)
+        }
+        .padding(26)
+        .frame(maxWidth: 380)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.black.opacity(0.78))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+        )
     }
 
     // MARK: - Ended
@@ -742,6 +917,11 @@ struct PlayerView: View {
             Text("播放结束")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.white)
+            if autoPlayNext, canGoNext {
+                Text("即将播放下一集…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.5))
+            }
             HStack(spacing: 10) {
                 if canGoNext {
                     Button {
@@ -834,6 +1014,25 @@ struct PlayerView: View {
                     withAnimation(.easeIn(duration: 0.25)) { controlsVisible = false }
                 }
             }
+        }
+    }
+
+    private func toggleFullScreen() {
+        NSApp.keyWindow?.toggleFullScreen(nil)
+        revealControls()
+    }
+
+    private func scheduleAutoNext(ended: Bool) {
+        autoNextTask?.cancel()
+        autoNextTask = nil
+        guard ended, autoPlayNext, canGoNext else { return }
+        autoNextTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled,
+                  player.isEnded,
+                  autoPlayNext,
+                  canGoNext else { return }
+            onPlay(playlist[playlistIndex + 1])
         }
     }
 }

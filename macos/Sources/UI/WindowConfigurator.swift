@@ -30,5 +30,6 @@ struct WindowConfigurator: NSViewRepresentable {
         window.title = "OpenVisum"
         window.backgroundColor = NSColor(calibratedRed: 0.043, green: 0.055, blue: 0.086, alpha: 1)
         window.minSize = NSSize(width: 980, height: 640)
+        window.isReleasedWhenClosed = false
     }
 }

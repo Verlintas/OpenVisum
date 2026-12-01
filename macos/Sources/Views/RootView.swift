@@ -17,6 +17,7 @@
  * OpenVisum. If not, see <https://www.gnu.org/licenses/>.
  */
 
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -56,6 +57,7 @@ struct RootView: View {
     @State private var isPlayerPresented = false
     @State private var isFilePickerPresented = false
     @State private var isDropTargeted = false
+    @State private var resumeTask: Task<Void, Never>?
     @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
 
     private var accent: AccentTheme { AccentTheme(rawValue: accentRaw) ?? .brand }
@@ -63,7 +65,7 @@ struct RootView: View {
     var body: some View {
         Group {
             if isPlayerPresented {
-                PlayerView(onClose: closePlayer, onPlay: play)
+                PlayerView(onClose: closePlayer, onPlay: { play($0) })
                     .transition(.opacity.combined(with: .scale(scale: 1.015)))
             } else {
                 HStack(spacing: 0) {
@@ -81,14 +83,15 @@ struct RootView: View {
                         case .home:
                             HomeView(
                                 accent: accent,
-                                onPlay: play,
+                                onPlay: { play($0) },
+                                onRestart: { play($0, fromBeginning: true) },
                                 onOpenFile: { isFilePickerPresented = true },
                                 onOpenLibrary: { section = .library }
                             )
                         case .library:
                             LibraryView(
                                 accent: accent,
-                                onPlay: play,
+                                onPlay: { play($0) },
                                 onOpenSettings: { section = .settings }
                             )
                         case .settings:
@@ -114,6 +117,11 @@ struct RootView: View {
                 play(url)
             }
         }
+        .sheet(isPresented: $appState.isOpenURLPresented) {
+            OpenURLView(accent: accent) { url in
+                play(url)
+            }
+        }
         .onChange(of: appState.pendingURL) { _, url in
             if let url { play(url) }
         }
@@ -125,12 +133,27 @@ struct RootView: View {
                 play(url)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            saveProgress()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            guard let window = note.object as? NSWindow, window.canBecomeMain else { return }
+            saveProgress()
+            player.pause()
+        }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             guard let provider = providers.first else { return false }
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
                 guard let url else { return }
                 Task { @MainActor in
-                    play(url)
+                    let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?
+                        .isDirectory ?? false
+                    if isDirectory {
+                        library.addFolder(url)
+                        section = .library
+                    } else {
+                        play(url)
+                    }
                 }
             }
             return true
@@ -145,32 +168,56 @@ struct RootView: View {
         }
     }
 
-    private func play(_ url: URL) {
+    private func play(_ url: URL, fromBeginning: Bool = false) {
         if isPlayerPresented, player.currentMediaURL == url {
+            if fromBeginning {
+                resumeTask?.cancel()
+                resumeTask = nil
+                library.clearProgress(for: url)
+                player.seek(toMs: 0)
+                player.play()
+            }
             return
+        }
+
+        resumeTask?.cancel()
+        resumeTask = nil
+        if fromBeginning {
+            library.clearProgress(for: url)
         }
         player.open(url: url)
         withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) {
             isPlayerPresented = true
         }
-        if rememberPosition, let resume = library.progress[url.absoluteString]?.positionMs, resume > 5_000 {
-            Task {
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                if player.isPlaying {
+
+        guard rememberPosition, !fromBeginning, url.isFileURL,
+              let resume = library.progress[url.absoluteString]?.positionMs,
+              resume > 5_000 else { return }
+        resumeTask = Task { @MainActor in
+            for _ in 0..<20 {
+                if Task.isCancelled || player.currentMediaURL != url { return }
+                if player.durationMs > 0 {
                     player.seek(toMs: resume)
+                    return
                 }
+                try? await Task.sleep(nanoseconds: 250_000_000)
             }
         }
     }
 
+    private func saveProgress() {
+        guard let url = player.currentMediaURL, player.durationMs > 0 else { return }
+        library.markPlayed(
+            url: url,
+            positionMs: player.timeMs,
+            durationMs: player.durationMs
+        )
+    }
+
     private func closePlayer() {
-        if let url = player.currentMediaURL, player.durationMs > 0 {
-            library.markPlayed(
-                url: url,
-                positionMs: player.timeMs,
-                durationMs: player.durationMs
-            )
-        }
+        saveProgress()
+        resumeTask?.cancel()
+        resumeTask = nil
         player.pause()
         withAnimation(.easeOut(duration: 0.2)) {
             isPlayerPresented = false

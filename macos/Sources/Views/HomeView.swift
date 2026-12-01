@@ -10,6 +10,7 @@ struct HomeView: View {
 
     let accent: AccentTheme
     let onPlay: (URL) -> Void
+    let onRestart: (URL) -> Void
     let onOpenFile: () -> Void
     let onOpenLibrary: () -> Void
 
@@ -74,6 +75,15 @@ struct HomeView: View {
                     .foregroundStyle(Palette.textSecondary)
             }
             Spacer()
+            Button {
+                AppState.shared.requestOpenURL()
+            } label: {
+                Label("网络地址", systemImage: "link")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+
             Button(action: onOpenFile) {
                 Label("打开文件", systemImage: "folder")
                     .font(.system(size: 12, weight: .medium))
@@ -146,16 +156,18 @@ struct HomeView: View {
                     .foregroundStyle(.black)
                     .controlSize(.large)
 
-                    Button {
-                        onPlay(item.url)
-                    } label: {
-                        Label("从头播放", systemImage: "arrow.counterclockwise")
-                            .font(.system(size: 13, weight: .medium))
+                    if progress != nil {
+                        Button {
+                            onRestart(item.url)
+                        } label: {
+                            Label("从头播放", systemImage: "arrow.counterclockwise")
+                                .font(.system(size: 13, weight: .medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                        .foregroundStyle(.white)
+                        .controlSize(.large)
                     }
-                    .buttonStyle(.bordered)
-                    .tint(.white)
-                    .foregroundStyle(.white)
-                    .controlSize(.large)
                 }
                 .padding(.top, 2)
             }
@@ -222,6 +234,10 @@ struct HomeView: View {
                     .tint(accent.color)
                 Button("添加文件夹") {
                     library.addFolders()
+                }
+                .buttonStyle(.bordered)
+                Button("网络地址") {
+                    AppState.shared.requestOpenURL()
                 }
                 .buttonStyle(.bordered)
             }
