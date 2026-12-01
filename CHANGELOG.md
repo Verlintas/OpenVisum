@@ -8,12 +8,18 @@ All notable changes to this project are documented in this file.
 
 - **DLNA 投屏搜不到设备**：Android 版 libVLC 只提供 Chromecast（microdns）渲染器发现模块，不含 UPnP/DLNA 发现，因此电视永远搜不到。现在改用 jUPnP 自建 DLNA 控制点：SSDP 发现 MediaRenderer 设备，通过 AVTransport / RenderingControl 完成投屏、暂停、进度、音量控制；本地视频仍由内置串流服务器提供给电视拉流。与「接收投屏」共用同一个 UPnP 服务栈，避免端口与 Jetty 冲突
 
-## [Unreleased]
+## [macOS 0.2.0] - 2026-12-01
 
 ### 新增 Added
 
 - **macOS 原生版 v0.2 预览**：在 v0.1 基础上补齐桌面端能力——打开网络地址（HTTP / HTTPS / HLS）并保留历史、章节列表、同目录同名字幕自动匹配、字幕延迟调节、自动播放下一集开关、播放器音量滑杆与静音、双击画面 / F 键全屏、原生菜单与完整快捷键、Finder 双击打开、拖放文件或文件夹、记住音量 / 倍速 / 画面比例、9 套强调色（含跟随系统）
-- macOS v0.2 同时修复：Hero 「从头播放」仍从上次进度续播、退出应用时可能丢失最后几秒进度、Finder 双击视频文件时无法直接打开播放、关闭主窗口后无法从 Dock 恢复
+
+### 修复 Fixed
+
+- Hero 「从头播放」仍从上次进度续播
+- 退出应用时可能丢失最后几秒进度
+- Finder 双击视频文件时无法直接打开播放
+- 关闭主窗口后无法从 Dock 恢复
 
 ## [macOS 0.1.0] - 2026-11-27
 

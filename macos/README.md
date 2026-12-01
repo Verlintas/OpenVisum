@@ -18,7 +18,7 @@ OpenVisum 的 macOS 原生版本（SwiftUI + libVLC / VLCKit 等价的 libVLC �
 
 ## 下载
 
-预编译通用包见 [GitHub Releases](https://github.com/Verlintas/OpenVisum/releases)（筛选 macOS 版本）。
+预编译通用包：[macOS 0.2.0](https://github.com/Verlintas/OpenVisum/releases/tag/macos-v0.2.0)。
 应用已内嵌完整 VLC 运行库，无需另装 VLC；预编译包未经过 Apple 公证，首次打开请右键 → 打开。
 
 ## 系统要求
